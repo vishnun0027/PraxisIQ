@@ -9,6 +9,7 @@ load_dotenv(override=True)
 
 from sqlalchemy.orm import Session
 
+from src.core.crisis import CRISIS_MESSAGE, SUPPORT_NOTE, mentions_crisis
 from src.core.database import SessionLocal, init_db
 from src.core.logging import get_logger
 from src.services.chat_service import ChatService
@@ -22,13 +23,29 @@ TELEGRAM_ALLOWED_CHAT_ID = os.getenv("TELEGRAM_ALLOWED_CHAT_ID")
 API_URL = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}"
 
 
-async def send_message(chat_id: int, text: str) -> None:
-    """Send confirmation text message back to the user on Telegram."""
-    try:
-        async with httpx.AsyncClient() as client:
-            await client.post(f"{API_URL}/sendMessage", json={"chat_id": chat_id, "text": text})
-    except Exception as exc:
-        logger.error("Failed to send telegram confirmation: %s", exc)
+async def send_message(chat_id: int, text: str, attempts: int = 1) -> bool:
+    """Send a text message to the user on Telegram. Returns True if Telegram accepted it."""
+    for attempt in range(1, attempts + 1):
+        # Log only the status or error type: httpx errors can contain the URL with the bot token
+        try:
+            async with httpx.AsyncClient() as client:
+                resp = await client.post(
+                    f"{API_URL}/sendMessage", json={"chat_id": chat_id, "text": text}
+                )
+            if resp.is_success:
+                return True
+            error = f"HTTP {resp.status_code}"
+        except Exception as exc:
+            error = type(exc).__name__
+        logger.error("Failed to send Telegram message (%d/%d): %s", attempt, attempts, error)
+        if attempt < attempts:
+            await asyncio.sleep(2)
+    return False
+
+
+async def send_crisis_message(chat_id: int) -> bool:
+    logger.warning("Crisis language detected, sending helpline message")
+    return await send_message(chat_id, CRISIS_MESSAGE, attempts=3)
 
 
 async def process_update(
@@ -52,16 +69,33 @@ async def process_update(
 
     logger.info("Ingesting text entry (len=%d) from authorized user", len(text))
 
+    # Explicit crisis wording is answered first, so help arrives even if the LLM or DB is down
+    crisis_sent = mentions_crisis(text) and await send_crisis_message(int(chat_id))
+
     try:
         is_reply = bool(message.get("reply_to_message"))
 
-        if is_reply:
+        if is_reply and crisis_sent:
+            await chat_service.save_system_message(db, chat_id, "user", text)
+            await chat_service.save_system_message(db, chat_id, "assistant", CRISIS_MESSAGE)
+        elif is_reply:
             logger.info("Routing reply to ChatService")
             response_text = await chat_service.get_response(db, chat_id, text)
-            await send_message(int(chat_id), response_text)
+            if response_text == CRISIS_MESSAGE:
+                await send_crisis_message(int(chat_id))
+            else:
+                await send_message(int(chat_id), response_text)
         else:
             logger.info("Routing new entry to JournalService")
             entry = await journal_service.process_journal_entry(db, text)
+
+            # Send before saving chat history, so a DB error can't hold the message back
+            if entry.analysis.get("crisis_detected"):
+                if not crisis_sent:
+                    crisis_sent = await send_crisis_message(int(chat_id))
+                await chat_service.save_system_message(db, chat_id, "user", text)
+                await chat_service.save_system_message(db, chat_id, "assistant", CRISIS_MESSAGE)
+                return
 
             # Save the initial bot response to memory as well so copilot has context
             await chat_service.save_system_message(db, chat_id, "user", text)
@@ -84,7 +118,8 @@ async def process_update(
         logger.error("Failed to analyze and save message: %s", exc, exc_info=True)
         await send_message(
             int(chat_id),
-            "⚠️ **Processing Error**: Could not ingest journal. The system encountered an unexpected error. Please try again later.",
+            "⚠️ **Processing Error**: Could not ingest journal. The system encountered an unexpected error. Please try again later."
+            f"\n\n{SUPPORT_NOTE}",
         )
 
 

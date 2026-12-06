@@ -10,6 +10,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from src.analyzer import get_llm
 from src.bot.collector import send_message
+from src.core.crisis import SUPPORT_NOTE
 from src.core.crud import get_recent_entries
 from src.core.database import SessionLocal, init_db
 from src.core.logging import get_logger
@@ -35,6 +36,10 @@ async def run_weekly_report() -> None:
             return
 
         logger.info("Found %d entries for the weekly report.", len(entries))
+
+        # Sent separately and first, so a failed report can't hold it back
+        if any(entry.analysis.get("crisis_detected") for entry in entries):
+            await send_message(int(chat_id), SUPPORT_NOTE, attempts=3)
 
         # Format entries for the LLM
         formatted_entries = ""
