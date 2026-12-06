@@ -59,21 +59,23 @@ Every week, receive a beautifully compiled summary highlighting your emotional t
 
 ## 🚀 Production Deployment
 
-This project is deployed automatically to the production VM using GitHub Actions when changes are pushed to `main`.
+In production PraxisIQ runs as a Docker Compose stack ([compose.yaml](compose.yaml)) on an OCI ARM64 VM (`~/apps/praxisiq`):
+- **`api`**: FastAPI, published on `127.0.0.1:8087` only.
+- **`collector`**: the Telegram collector bot.
+- **`embed`**: the sentence-transformers embedding server, reachable only on the compose network (`http://embed:8080/embed`). The model is cached on the `hf-cache` volume.
+- **`scheduler`**: [supercronic](https://github.com/aptible/supercronic) running the jobs in [config/cron/crontab](config/cron/crontab) (UTC): the weekly report on Sunday at 00:00.
+
+Secrets live in `.env` on the server (never committed; see `.env.example`).
 
 ### Automated CI/CD
-The deployment workflow is configured in [.github/workflows/ci-cd.yml](file://.github/workflows/ci-cd.yml) and runs on pushes to `main`. It connects to the VM via SSH, checks out the code, and triggers the deployment script.
+[.github/workflows/ci-cd.yml](.github/workflows/ci-cd.yml) runs format, lint, type and test checks on every push and PR. On pushes to `main` it connects to the VM over SSH as `SSH_USER`, updates `~/apps/praxisiq` and runs the deploy script.
 
-### Unified Deployment Script
-All deployment steps are encapsulated in [scripts/deploy.sh](file://scripts/deploy.sh):
-- **Dependencies**: Runs `uv sync --frozen` to prepare the isolated virtual environment.
-- **Systemd User Configuration**: Templates the systemd files dynamically (resolving paths and user context) and registers them to `~/.config/systemd/user/`.
-- **Linger Activation**: Keeps services running even after the SSH session disconnects.
-- **Service Management**: Restarts `praxisiq-embed.service`, `praxisiq-api.service`, `praxisiq-collector.service`, and `praxisiq-weekly.timer`.
-- **Health Check**: Runs a health loop against `http://localhost:8000/health` to verify success.
+### Deployment script
+[scripts/deploy.sh](scripts/deploy.sh) builds the image, recreates the stack and health-checks `http://127.0.0.1:8087/health`.
 
-To trigger a manual deploy on the VM, execute:
 ```bash
-chmod +x scripts/deploy.sh
 ./scripts/deploy.sh
+docker compose ps
+docker compose logs -f api collector
+docker compose exec scheduler python src/jobs/weekly_report.py   # run the report now
 ```

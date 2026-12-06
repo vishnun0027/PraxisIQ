@@ -1,0 +1,6 @@
+# PraxisIQ scheduled jobs (run by supercronic in the `scheduler` container).
+# Times are UTC — same schedule as the former systemd timer.
+# supercronic never overlaps a job with a still-running copy of itself.
+
+# Weekly report — Sunday 00:00
+0 0 * * 0 python src/jobs/weekly_report.py

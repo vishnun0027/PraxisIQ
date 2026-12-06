@@ -68,22 +68,33 @@ jobs:
         run: uv run pytest tests/ -v --tb=short
 
   cd:
-    name: Continuous Deployment (Ubuntu Cloud Instance)
+    name: Continuous Deployment (Deploy on VM)
     runs-on: ubuntu-latest
     needs: ci
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
 
     steps:
-      - name: Deploy to Ubuntu VM via SSH
+      - name: Deploy on VM via SSH
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SSH_HOST }}
-          username: vishnu
+          username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           port: 22
           script: |
-            cd /home/vishnu/worklab/praxisiq
-            git reset --hard HEAD
-            git pull origin main
+            set -e
+            # Standard layout: $HOME/apps/<project> on the VM, as the SSH_USER account.
+            APP_DIR="$HOME/apps/praxisiq"
+            mkdir -p "$APP_DIR"
+            cd "$APP_DIR"
+            if [ ! -d .git ]; then
+              git init
+              git remote add origin https://github.com/vishnun0027/PraxisIQ.git
+              git fetch origin main
+              git checkout -f main
+            else
+              git reset --hard HEAD
+              git pull origin main
+            fi
             chmod +x scripts/deploy.sh
             ./scripts/deploy.sh

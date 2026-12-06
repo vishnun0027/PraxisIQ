@@ -1,0 +1,69 @@
+# PraxisIQ — production stack
+#
+#   api        FastAPI, published on 127.0.0.1:8087 only
+#   collector  Telegram collector bot (long polling); no ports
+#   embed      sentence-transformers embedding server; compose network only
+#   scheduler  supercronic running the scheduled jobs (config/cron/crontab); no ports
+#
+#   ./scripts/deploy.sh            build, start, health-check
+#   docker compose logs -f api
+
+name: praxisiq
+
+x-app: &app
+  build: .
+  image: praxisiq:latest
+  restart: unless-stopped
+  init: true
+  env_file:
+    - path: .env
+      required: true
+  environment:
+    EMBEDDING_SERVER_URL: http://embed:8080/embed   # always the in-stack server, whatever .env says
+  depends_on:
+    embed:
+      condition: service_healthy
+
+services:
+  api:
+    <<: *app
+    container_name: praxisiq-api
+    ports:
+      - "127.0.0.1:8087:8087"
+
+  collector:
+    <<: *app
+    container_name: praxisiq-collector
+    command: ["python", "src/bot/collector.py"]
+    healthcheck:
+      disable: true
+
+  embed:
+    <<: *app
+    container_name: praxisiq-embed
+    command: ["uvicorn", "src.embed_server:app", "--host", "0.0.0.0", "--port", "8080"]
+    depends_on: []
+    volumes:
+      - hf-cache:/home/app/.cache/huggingface
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/openapi.json', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+      retries: 3
+    # No `ports:` — reachable only on the compose network.
+
+  scheduler:
+    <<: *app
+    container_name: praxisiq-scheduler
+    command: ["supercronic", "-passthrough-logs", "-prometheus-listen-address", "127.0.0.1:9746", "/app/config/cron/crontab"]
+    stop_grace_period: 120s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9746/health', timeout=4)"]
+      interval: 60s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+volumes:
+  hf-cache:
