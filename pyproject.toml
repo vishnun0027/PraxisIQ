@@ -45,6 +45,7 @@ known-first-party = ["praxisiq", "core", "services", "bot"]
 "src/main.py" = ["E402", "B008"]
 "src/bot/collector.py" = ["E402"]
 "src/jobs/weekly_report.py" = ["E402"]
+"src/jobs/ai_check.py" = ["E402"]
 
 [tool.mypy]
 python_version = "3.12"

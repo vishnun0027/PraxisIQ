@@ -1,5 +1,6 @@
 import asyncio
 import os
+import time
 
 import httpx
 from dotenv import load_dotenv
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session
 from src.core.crisis import CRISIS_MESSAGE, SUPPORT_NOTE, mentions_crisis
 from src.core.database import SessionLocal, init_db
 from src.core.logging import get_logger
+from src.jobs.cron_ping import ping
 from src.services.chat_service import ChatService
 from src.services.journal_service import JournalService
 
@@ -141,6 +143,7 @@ async def run_collector() -> None:
     chat_service = ChatService()
 
     offset = None
+    last_ping = float("-inf")
 
     async with httpx.AsyncClient(timeout=35) as client:
         while True:
@@ -157,6 +160,11 @@ async def run_collector() -> None:
                 logger.error("Failed to fetch updates from Telegram: %s", exc)
                 await asyncio.sleep(5)
                 continue
+
+            # Tell Healthchecks.io every 5 minutes that polling works
+            if time.monotonic() - last_ping >= 300:
+                last_ping = time.monotonic()
+                await asyncio.to_thread(ping, "praxisiq-bot", 0, 1)
 
             if not updates:
                 continue

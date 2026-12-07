@@ -18,6 +18,8 @@ x-app: &app
   env_file:
     - path: .env
       required: true
+    - path: ../healthchecks.env   # HC_PING_KEY for failure alerts, shared by all apps
+      required: false
   environment:
     EMBEDDING_SERVER_URL: http://embed:8080/embed   # always the in-stack server, whatever .env says
   depends_on:

@@ -174,6 +174,7 @@ def test_weekly_report_sends_note_even_if_llm_fails(
         patch.object(weekly_report, "SessionLocal"),
         patch.object(weekly_report, "get_recent_entries", return_value=[entry]),
         patch.object(weekly_report, "get_llm", side_effect=RuntimeError("Groq down")),
+        pytest.raises(RuntimeError, match="Groq down"),  # the job must fail visibly
     ):
         asyncio.run(weekly_report.run_weekly_report())
     assert sent == [SUPPORT_NOTE]

@@ -3,4 +3,7 @@
 # supercronic never overlaps a job with a still-running copy of itself.
 
 # Weekly report — Sunday 00:00
-0 0 * * 0 python src/jobs/weekly_report.py
+0 0 * * 0 python src/jobs/cron_ping.py praxisiq-weekly-report python src/jobs/weekly_report.py
+
+# AI check (analysis, crisis detection, embeddings) — daily 03:30
+30 3 * * * python src/jobs/cron_ping.py praxisiq-ai-check python src/jobs/ai_check.py
